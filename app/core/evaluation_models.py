@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from typing import Literal
-from pydantic import BaseModel, Field
+from typing import Any, Literal
+from pydantic import BaseModel, Field, model_validator
+
+from app.core.review_provenance import reject_ai_development_payload
 
 EvaluationMode = Literal["deterministic", "hybrid", "negotiation"]
 BatchStatus = Literal["queued", "running", "pausing", "paused", "cancelling", "cancelled", "failed", "completed"]
@@ -208,6 +210,12 @@ class LabelPackReviewRequest(BaseModel):
     comment: str = Field(default="", max_length=2000)
 
 class LabelPackImportRequest(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def reject_ai_development_provenance(cls, value: Any) -> Any:
+        reject_ai_development_payload(value)
+        return value
+
     suite_id: str
     ciphertext_b64: str = Field(min_length=20)
     nonce_b64: str = Field(min_length=8)

@@ -19,7 +19,23 @@ from app.db.postgres import (
 from app.db.transfer import copy_sqlite_to_postgres
 
 
-def _write_json_atomic(path, payload: dict) -> None:
+def _write_json_atomic(path, payload: dict, *, exclusive: bool = False) -> None:
+    if exclusive:
+        import tempfile
+        from pathlib import Path
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        temporary = Path(name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, indent=2)
+            # Linking is an atomic create-if-absent operation, unlike replace.
+            # Fail closed on filesystems without hard-link support.
+            os.link(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
@@ -47,6 +63,99 @@ def _migration_command(action: str) -> int:
         print(json.dumps(migration_status(DB_PATH), ensure_ascii=False, indent=2))
     elif action == "verify":
         print(json.dumps(verify_schema(DB_PATH), ensure_ascii=False))
+    return 0
+
+
+def _ai_review_command(args, parser: argparse.ArgumentParser) -> int:
+    """Offline AI opinions never enter the benchmark administration branch."""
+    from pathlib import Path
+
+    from fastapi import HTTPException
+
+    from app.services.evaluation import ai_development_review as ai_review
+
+    if os.getenv("WORLDPULSE_ENV", "development").strip().lower() != "development":
+        parser.error("AI review is available only in WORLDPULSE_ENV=development")
+    root = Path(__file__).resolve().parents[1]
+    work = root / "benchmarks/historical-benchmark.v1/work"
+    dossier_path = Path(args.dossier) if args.dossier else work / "pilot-curation-dossier.json"
+    worksheet_path = Path(args.worksheet) if args.worksheet else work / "pilot-review.pilot.json"
+    input_paths = [dossier_path.resolve(), worksheet_path.resolve()]
+    if args.file:
+        input_paths.append(Path(args.file).resolve())
+
+    output_path = None
+    if args.action == "validate":
+        if args.output:
+            parser.error("AI review validate is read-only; --output is not allowed")
+    else:
+        if not args.output:
+            parser.error("AI review create/refresh/seal requires a new --output file")
+        output_path = Path(args.output).resolve()
+        allowed_root = work / "ai-development"
+        # Resolve the destination, but not the allowlist: an existing symlink must
+        # not redefine the intended development-only output boundary.
+        if not output_path.is_relative_to(allowed_root) or output_path.suffix.lower() != ".json":
+            parser.error("AI review output must be a JSON file under work/ai-development/")
+        if output_path in input_paths or output_path.exists():
+            parser.error("AI review cannot overwrite an input or existing output; choose a new path")
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key")
+            result[key] = value
+        return result
+
+    def read_object(path: Path) -> dict:
+        if path.stat().st_size > 5 * 1024 * 1024:
+            raise ValueError("AI review input exceeds 5 MB")
+        payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+        if not isinstance(payload, dict):
+            raise ValueError("AI review input must be a JSON object")
+        return payload
+
+    try:
+        dossier, worksheet = read_object(dossier_path), read_object(worksheet_path)
+        if args.action == "create":
+            if args.file or not all((args.source_id, args.provider, args.model, args.rubric_version)):
+                parser.error("create requires --source-id, --provider, --model and --rubric-version (no --file)")
+            result = ai_review.create_ai_development_review(dossier, worksheet, {
+                "source_type": "LLM_JUDGE", "source_id": args.source_id,
+                "provider": args.provider, "model": args.model, "rubric_version": args.rubric_version,
+            })
+        else:
+            if not args.file:
+                parser.error("AI review validate/refresh/seal requires --file")
+            if any((args.source_id, args.provider, args.model, args.rubric_version)):
+                parser.error("Assessment source is pinned in the file; source flags are only valid for create")
+            payload = read_object(Path(args.file))
+            if args.action == "seal":
+                result = ai_review.seal_ai_development_review(payload, dossier, worksheet)
+            elif args.action == "validate" and payload.get("version") == ai_review.BUNDLE_VERSION:
+                result = ai_review.validate_ai_development_bundle(payload, dossier, worksheet)
+            else:
+                result = ai_review.validate_ai_development_review(
+                    payload, dossier, worksheet, verify_hash=args.action != "refresh",
+                )
+        if output_path is not None:
+            _write_json_atomic(output_path, result, exclusive=True)
+    except HTTPException as exc:
+        parser.error(str(exc.detail))
+    except (OSError, ValueError, TypeError):
+        parser.error("AI review input or output is invalid; check the JSON files, sizes and paths")
+
+    review = result.get("review", result)
+    print(json.dumps({
+        "version": result["version"], "review_mode": "ai_development",
+        "status": result.get("status", review.get("review_status")),
+        "human_verified": False, "release_eligible": False, "archive_authorized": False,
+        "validation": review.get("validation", {}),
+        "review_hash": review.get("review_hash"), "bundle_hash": result.get("bundle_hash"),
+        "output": str(output_path) if output_path else None,
+        "warning": ai_review.DEVELOPMENT_WARNING,
+    }, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -78,6 +187,16 @@ def main() -> int:
     monitoring.add_argument("action", choices=("verify", "poll-due"))
     notifications = sub.add_parser("notifications", help="Manage notification deliveries")
     notifications.add_argument("action", choices=("retry-failed",))
+    ai_review_parser = sub.add_parser("ai-review", help="Offline AI review opinions for development only (not human approval)")
+    ai_review_parser.add_argument("action", choices=("create", "validate", "refresh", "seal"))
+    ai_review_parser.add_argument("--dossier", help="Original human Pilot dossier; read only")
+    ai_review_parser.add_argument("--worksheet", help="Original human Pilot worksheet; read only")
+    ai_review_parser.add_argument("--file", help="AI development review or bundle to validate")
+    ai_review_parser.add_argument("--output", help="New JSON file under work/ai-development; existing files are never overwritten")
+    ai_review_parser.add_argument("--source-id", help="Explicit AI reviewer identifier (create only)")
+    ai_review_parser.add_argument("--provider", help="Actual intended assessor provider (create only; no provider call)")
+    ai_review_parser.add_argument("--model", help="Actual intended assessor model (create only; no provider call)")
+    ai_review_parser.add_argument("--rubric-version", help="Version of the assessment rubric (create only)")
     benchmark_parser = sub.add_parser("benchmark", help="Manage historical benchmark manifests and sealed labels")
     benchmark_parser.add_argument("action", choices=("ingest-manifest", "import-label-pack", "verify", "status", "prepare-pilot", "validate-pilot-dossier", "finalize-pilot", "export-pilot-review", "validate-pilot-review", "apply-pilot-review", "validate-source-plan", "fetch-sources", "build-manifest", "pack-labels", "preflight", "source-status"))
     benchmark_parser.add_argument("--file", help="Manifest or sealed label pack JSON file")
@@ -96,6 +215,8 @@ def main() -> int:
     evaluation.add_argument("--wait", action="store_true")
     evaluation.add_argument("--label-pack")
     args = parser.parse_args()
+    if args.command == "ai-review":
+        return _ai_review_command(args, parser)
     if args.command in {"migrate", "status", "verify"}:
         action = args.action if args.command == "migrate" else args.command
         return _migration_command(action)
@@ -288,7 +409,8 @@ def main() -> int:
         if args.action == "seed":
             result = service.ensure_suite().model_dump(mode="json")
         elif args.action == "verify":
-            suite = service.ensure_suite(); cases = service.list_cases(suite.suite_id)
+            suite = service.ensure_suite()
+            cases = service.list_cases(suite.suite_id)
             gate = __import__("app.services.evaluation.gates", fromlist=["ensure_gate_manifest"]).ensure_gate_manifest()
             batches = service.list_batches("org_default")
             completed = [item for item in batches if item.status == "completed"]
@@ -327,8 +449,10 @@ def main() -> int:
                     job = process_one_queued_job(worker_id="evaluation-cli")
                     service.reconcile(worker_id="evaluation-cli")
                     current = service.get_batch(batch.batch_id)
-                    if current.status in {"completed", "failed", "cancelled"}: break
-                    if job is None and not service.list_members(batch.batch_id): break
+                    if current.status in {"completed", "failed", "cancelled"}:
+                        break
+                    if job is None and not service.list_members(batch.batch_id):
+                        break
                 batch = service.get_batch(batch.batch_id)
             result = batch.model_dump(mode="json")
         else:

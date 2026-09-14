@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.core.models import WarRoomScenarioRequest
+from app.core.review_provenance import reject_ai_development_payload, require_human_review_payload
 from app.services.consistency.hashing import stable_hash
 
 from . import benchmark
@@ -22,6 +23,7 @@ from .benchmark_rights import ARCHIVABLE_LICENSES
 
 
 def validate_source_plan(payload: dict[str, Any], profile: str = "release") -> dict[str, Any]:
+    require_human_review_payload(payload)
     validate_profile(profile)
     if payload.get("suite_id") != "historical-benchmark.v1" or str(payload.get("version")) != "1":
         raise HTTPException(status_code=422, detail="Source plan identity is invalid")
@@ -61,6 +63,7 @@ def validate_source_plan(payload: dict[str, Any], profile: str = "release") -> d
 
 
 def build_manifest_from_lock(lock_payload: dict[str, Any], source_plan: dict[str, Any], profile: str = "release") -> dict[str, Any]:
+    require_human_review_payload(lock_payload)
     plan = validate_source_plan(source_plan, profile)
     lock_hash = lock_payload.get("acquisition_lock_hash")
     expected_lock_hash = stable_hash({key: value for key, value in lock_payload.items() if key != "acquisition_lock_hash"})
@@ -115,6 +118,12 @@ def build_manifest_from_lock(lock_payload: dict[str, Any], source_plan: dict[str
 def preflight_manifest(payload: dict[str, Any], profile: str = "release") -> dict[str, Any]:
     validate_profile(profile)
     errors: list[str] = []
+    provenance_ok = True
+    try:
+        reject_ai_development_payload(payload)
+    except ValueError as exc:
+        provenance_ok = False
+        errors.append(str(exc))
     if payload.get("suite_id") != "historical-benchmark.v1" or str(payload.get("version")) != "1":
         errors.append("Manifest identity is invalid")
     if payload.get("curation_profile", profile) != profile:
@@ -179,6 +188,7 @@ def preflight_manifest(payload: dict[str, Any], profile: str = "release") -> dic
             if concentrated:
                 errors.append(f"{domain}: a single publisher cannot cover more than eight release cases")
     checks = {
+        "human_review_provenance": provenance_ok,
         "profile_matrix": not any("split is invalid" in item or "requires" in item for item in errors),
         "scenario_contract": not any("scenario" in item.lower() or "override" in item.lower() for item in errors),
         "evidence_contract": not any("evidence" in item.lower() or "blob" in item.lower() for item in errors),

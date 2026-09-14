@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.core.models import WarRoomScenarioRequest
+from app.core.review_provenance import require_human_review_payload
 from app.services.continuous_intelligence.feed import validate_remote_url
 from app.services.war_room.data import POLICY_ACTIONS
 
@@ -66,6 +67,7 @@ def validate_domain_matrix(cases: list[dict[str, Any]], profile: str) -> None:
 
 
 def validate_source_case(case: dict[str, Any], seen_evidence: set[str]) -> dict[str, Any]:
+    require_human_review_payload(case)
     required = {
         "case_id", "version", "domain", "split", "title", "cutoff_at",
         "observation_window_days", "scenario", "label_confidence", "evidence",
@@ -238,6 +240,7 @@ def validate_label(
     observation_window_days: int | None = None,
     evidence_coverage: dict[str, set[str]] | None = None,
 ) -> dict[str, Any]:
+    require_human_review_payload(label)
     if not isinstance(label, dict):
         raise HTTPException(status_code=422, detail="Historical label must be an object")
     ranking = list(label.get("risk_ranking", []))

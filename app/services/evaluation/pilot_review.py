@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.core.review_provenance import require_human_review_payload
 from app.core.trust_models import UserIdentity
 from app.services.consistency.hashing import stable_hash
 
@@ -62,6 +63,7 @@ def validate_pilot_review(
     require_complete: bool = False,
     verify_hash: bool = False,
 ) -> dict[str, Any]:
+    require_human_review_payload(worksheet_payload)
     dossier = validate_pilot_dossier(dossier_payload, require_review=False, verify_hash=True)
     if dossier["status"] != "draft":
         raise HTTPException(status_code=409, detail="Pilot review worksheet requires the original draft dossier")

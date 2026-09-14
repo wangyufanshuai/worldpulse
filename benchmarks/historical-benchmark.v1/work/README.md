@@ -4,6 +4,12 @@ This directory is reserved for `pilot` and `wave` source plans, acquisition
 locks, preflight reports and partial manifests. Nothing under this directory
 is an active Benchmark Suite.
 
+An independent, Git-ignored `ai-development/` workspace may hold AI opinions
+under [the development-only review workflow](../../../docs/runbooks/ai-development-review.md).
+These are not the human Worksheet, Source Plan, rights approvals, active labels
+or release evidence. AI output cannot authorize source acquisition or bypass
+the human-governed process below.
+
 The repository intentionally does not generate historical labels or invent
 official evidence. A curator may place a reviewed `source-plan.json` here after
 confirming publisher, license, hashed rights review, cutoff, input/outcome separation, locator

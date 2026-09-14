@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.core.review_provenance import require_human_review_payload
 from app.services.consistency.hashing import stable_hash
 from app.services.continuous_intelligence.feed import validate_remote_url
 
@@ -28,6 +29,7 @@ def validate_rights_review(
     license_name: str,
     license_url: str,
 ) -> dict[str, Any]:
+    require_human_review_payload(review)
     if not isinstance(review, dict):
         raise HTTPException(status_code=422, detail="Evidence rights review is required")
     if review.get("decision") != "approved":

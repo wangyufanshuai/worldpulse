@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.core.models import WarRoomScenarioRequest
+from app.core.review_provenance import require_human_review_payload
 from app.core.trust_models import UserIdentity
 from app.services.consistency.hashing import stable_hash
 from app.services.continuous_intelligence.feed import validate_remote_url
@@ -139,6 +140,7 @@ def finalize_pilot_dossier(payload: dict[str, Any], reviewer: UserIdentity) -> d
 
 
 def _normalize_dossier(payload: dict[str, Any], *, require_review: bool) -> dict[str, Any]:
+    require_human_review_payload(payload)
     if payload.get("version") != DOSSIER_VERSION or payload.get("suite_id") != "historical-benchmark.v1":
         raise HTTPException(status_code=422, detail="Pilot curation dossier identity is invalid")
     if payload.get("profile") != "pilot":

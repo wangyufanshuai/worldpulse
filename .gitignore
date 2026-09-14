@@ -21,3 +21,4 @@ frontend/output/
 frontend/*.html
 frontend/*.png
 *.dom.txt
+benchmarks/historical-benchmark.v1/work/ai-development/

@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.core.review_provenance import require_human_review_payload
 from app.services.consistency.hashing import stable_hash
 
 from . import benchmark
@@ -19,6 +20,7 @@ def validate_label_payload(
     blind_case_ids: set[str],
     evidence_coverage_by_case: dict[str, dict[str, set[str]]] | None = None,
 ) -> dict[str, Any]:
+    require_human_review_payload(payload)
     if payload.get("suite_id") != "historical-benchmark.v1":
         raise HTTPException(status_code=422, detail="Label pack suite is invalid")
     labels = payload.get("labels")

@@ -19,6 +19,7 @@ from app.core.evaluation_models import (
     LabelPackReviewRequest,
     SealedLabelPack,
 )
+from app.core.review_provenance import require_human_review_payload
 from app.services.consistency.hashing import stable_hash
 from app.services.evaluation.benchmark_rights import validate_rights_review
 from app.services.project_store import connect, dumps, loads
@@ -42,6 +43,7 @@ def ingest_manifest(payload: dict[str, Any], actor: Any) -> HistoricalBenchmarkS
     licensed outside the API, then placed in the content-addressed benchmark store.
     """
 
+    require_human_review_payload(payload)
     if payload.get("curation_profile", "release") != "release":
         raise HTTPException(status_code=409, detail="Only a release-profile benchmark manifest can be activated")
     suite_id = str(payload.get("suite_id") or "")
@@ -256,6 +258,7 @@ def decrypt_labels(pack: SealedLabelPack) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="Blind label pack decryption failed") from exc
     if stable_hash(result) != pack.manifest_hash:
         raise HTTPException(status_code=409, detail="Blind label manifest hash mismatch")
+    require_human_review_payload(result)
     return result
 
 
@@ -288,6 +291,7 @@ def _validate_case_matrix(cases: list[dict[str, Any]]) -> None:
 
 
 def _validate_case(item: dict[str, Any], suite_id: str) -> dict[str, Any]:
+    require_human_review_payload(item)
     required = {
         "case_id",
         "version",
