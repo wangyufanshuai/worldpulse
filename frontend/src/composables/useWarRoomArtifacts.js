@@ -1,4 +1,5 @@
 import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue'
+import { requestErrorMessage } from './requestError'
 
 function useBlobUrl(source, type) {
   let activeUrl = ''
@@ -36,6 +37,11 @@ export function useWarRoomArtifacts({ detail, isWarRoom, runVersions, selectedRu
   const replayPack = ref(null)
   const replayPackLoading = ref(false)
   const replayPreviewOpen = ref(false)
+  const replayPreviewReturnFocus = ref('')
+  const runDiffError = ref('')
+  const replayPackError = ref('')
+  let diffVersion = 0
+  let exportVersion = 0
 
   const warRoomDiff = computed(() => runDiff.value?.changed_metrics?.war_room || null)
   const markdownUrl = useBlobUrl(() => detail.value?.report?.markdown || '', 'text/markdown;charset=utf-8')
@@ -50,32 +56,48 @@ export function useWarRoomArtifacts({ detail, isWarRoom, runVersions, selectedRu
     const runs = [...runVersions.value]
     const latest = selectedRunId.value || runs[0]?.run_id
     const previous = runs.find(run => run.run_id !== latest)?.run_id
-    if (forceLatest || !compareTargetRunId.value) compareTargetRunId.value = latest
-    if (forceLatest || !compareBaseRunId.value || compareBaseRunId.value === compareTargetRunId.value) compareBaseRunId.value = previous || ''
+    if (forceLatest || !runs.some(run => run.run_id === compareTargetRunId.value)) compareTargetRunId.value = latest
+    if (forceLatest || !runs.some(run => run.run_id === compareBaseRunId.value) || compareBaseRunId.value === compareTargetRunId.value) compareBaseRunId.value = previous || ''
   }
 
   async function loadRunDiff() {
+    const version = ++diffVersion
+    runDiff.value = null
+    runDiffError.value = ''
+    runDiffLoading.value = false
     if (!isWarRoom.value || !compareBaseRunId.value || !compareTargetRunId.value || compareBaseRunId.value === compareTargetRunId.value) {
       runDiff.value = null
       return
     }
     runDiffLoading.value = true
     try {
-      runDiff.value = await warRoomData.compareRuns(compareBaseRunId.value, compareTargetRunId.value)
+      const diff = await warRoomData.compareRuns(compareBaseRunId.value, compareTargetRunId.value)
+      if (version === diffVersion) runDiff.value = diff
+    } catch (error) {
+      if (version === diffVersion) runDiffError.value = requestErrorMessage(error, '运行对比暂未生成，请重试。')
     } finally {
-      runDiffLoading.value = false
+      if (version === diffVersion) runDiffLoading.value = false
     }
   }
 
   async function exportReplayPack() {
-    if (!isWarRoom.value || !detail.value?.latest_run) return
+    if (!isWarRoom.value || !detail.value?.latest_run || replayPackLoading.value || runDiffLoading.value) return
+    const version = ++exportVersion
     replayPackLoading.value = true
+    replayPackError.value = ''
     try {
       const params = warRoomDiff.value ? { base_run_id: compareBaseRunId.value, target_run_id: compareTargetRunId.value } : { run_id: selectedRunId.value || detail.value.latest_run.run_id }
-      replayPack.value = await warRoomData.exportReplayPack(params)
-      replayPreviewOpen.value = true
+      const pack = await warRoomData.exportReplayPack(params)
+      if (version === exportVersion) {
+        replayPack.value = pack
+        replayPreviewReturnFocus.value = '[data-testid="replay-pack-export"]'
+        replayPreviewOpen.value = true
+        return pack
+      }
+    } catch (error) {
+      if (version === exportVersion) replayPackError.value = requestErrorMessage(error, '复盘包生成失败，请重试；不会改变已保存的运行。')
     } finally {
-      replayPackLoading.value = false
+      if (version === exportVersion) replayPackLoading.value = false
     }
   }
 
@@ -118,18 +140,41 @@ export function useWarRoomArtifacts({ detail, isWarRoom, runVersions, selectedRu
   }
 
   function resetReplayArtifacts() {
+    exportVersion += 1
     replayPack.value = null
+    replayPackLoading.value = false
+    replayPackError.value = ''
     replayPreviewOpen.value = false
   }
+
+  function openReplayPreview() {
+    replayPreviewReturnFocus.value = '[data-testid="replay-pack-open-preview"]'
+    replayPreviewOpen.value = true
+  }
+
+  function invalidateComparison() {
+    diffVersion += 1
+    runDiff.value = null
+    runDiffLoading.value = false
+    runDiffError.value = ''
+    resetReplayArtifacts()
+  }
+  const stop = watch([
+    () => detail.value?.project?.project_id, selectedRunId, compareBaseRunId, compareTargetRunId,
+  ], invalidateComparison, { flush: 'sync' })
+  if (getCurrentScope()) onScopeDispose(() => { stop(); invalidateComparison() })
 
   return {
     runDiff,
     runDiffLoading,
+    runDiffError,
     compareBaseRunId,
     compareTargetRunId,
     replayPack,
     replayPackLoading,
+    replayPackError,
     replayPreviewOpen,
+    replayPreviewReturnFocus,
     warRoomDiff,
     markdownUrl,
     replayPackUrl,
@@ -143,5 +188,6 @@ export function useWarRoomArtifacts({ detail, isWarRoom, runVersions, selectedRu
     copyRunId,
     downloadUiState,
     resetReplayArtifacts,
+    openReplayPreview,
   }
 }

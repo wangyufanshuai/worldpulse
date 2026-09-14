@@ -1,14 +1,18 @@
 <template>
-  <main class="home-grid">
-    <section class="home-intro">
+  <main class="home-grid editorial-home">
+    <section class="home-masthead">
       <div>
-        <div class="section-kicker"><Radar :size="16" /> 指挥中心</div>
-        <h1>把全球局势问题变成可复盘的研判工作流</h1>
-        <p>
-          创建研究任务或 War Room 策略沙盘后，WorldPulse 会生成事件快照、因果链、模拟结果、风险热力图和可追问报告。
+        <div class="section-kicker"><Radar :size="14" /> A CLEARER VIEW OF A COMPLEX WORLD</div>
+        <h1 class="home-headline">让复杂世界，<br /><span>清晰可见。</span></h1>
+        <p class="home-deck">
+          从一个问题出发，让证据、因果与可能的未来在同一个研究现场相遇。
+          创建研究任务，或进入可追溯、可复盘的策略沙盘。
         </p>
       </div>
-      <div class="risk-strip" v-if="risk">
+      <Globe2 class="home-orbit" aria-hidden="true" />
+    </section>
+    <section class="home-context-strip" aria-label="数据概况">
+      <div class="home-risk-line" v-if="risk">
         <article>
           <span>全局风险</span>
           <strong>{{ risk.latest.score.toFixed(1) }}</strong>
@@ -18,36 +22,38 @@
           <strong>{{ risk.latest.display_trend }}</strong>
         </article>
         <article>
-          <span>30 天概率</span>
+          <span>30 天基线概率</span>
           <strong>{{ risk.latest.forecast_30d.toFixed(0) }}%</strong>
         </article>
       </div>
-      <div class="risk-strip" v-else>
+      <div class="home-risk-line" v-else>
         <article><span>全局风险</span><strong>--</strong></article>
         <article><span>状态</span><strong>待同步</strong></article>
         <article><span>数据</span><strong>稍后刷新</strong></article>
       </div>
+      <span>研究工具 · 不是预测或投资建议</span>
     </section>
 
+    <div class="home-body">
     <section v-if="auth.permissions.value.canWrite" class="create-panel">
       <div class="section-title">
         <div>
-          <div class="section-kicker"><PlusCircle :size="16" /> 新建项目</div>
-          <h2>创建工作流</h2>
+          <div class="section-kicker"><PlusCircle :size="14" /> 开始探索</div>
+          <h2>你的下一个研究问题</h2>
         </div>
       </div>
 
-      <div class="mode-tabs" role="tablist" aria-label="项目模式">
-        <button type="button" :class="{ active: form.mode === 'research' }" @click="form.mode = 'research'">
+      <div class="mode-tabs" role="group" aria-label="项目模式">
+        <button type="button" :aria-pressed="form.mode === 'research'" :class="{ active: form.mode === 'research' }" @click="form.mode = 'research'">
           <FileSearch :size="16" /> 新建研究
         </button>
-        <button type="button" :class="{ active: form.mode === 'war_room' }" @click="form.mode = 'war_room'">
+        <button type="button" :aria-pressed="form.mode === 'war_room'" :class="{ active: form.mode === 'war_room' }" @click="form.mode = 'war_room'">
           <ShieldAlert :size="16" /> War Room 沙盘
         </button>
       </div>
 
-      <label>项目标题<input v-model="form.title" :placeholder="titlePlaceholder" /></label>
-      <label>研判问题<textarea v-model="form.question" rows="4" :placeholder="questionPlaceholder"></textarea></label>
+      <label>项目标题<input v-model="form.title" :placeholder="titlePlaceholder" required /></label>
+      <label>研判问题<textarea v-model="form.question" rows="4" :placeholder="questionPlaceholder" required></textarea></label>
 
       <template v-if="form.mode === 'research'">
         <div class="form-row">
@@ -82,10 +88,10 @@
         </div>
       </template>
 
-      <button class="primary" :disabled="creating || !form.title || !form.question" @click="submit">
+      <button class="primary" :disabled="creating || !form.title.trim() || !form.question.trim()" @click="submit">
         <Rocket :size="16" /> {{ creating ? '创建中...' : '创建并进入工作台' }}
       </button>
-      <p v-if="error" class="error-text">{{ error }}</p>
+      <p v-if="error" class="error-text" role="alert">{{ error }}</p>
     </section>
     <section v-else class="create-panel readonly-panel" data-testid="readonly-project-notice">
       <div class="section-kicker"><ShieldAlert :size="16" /> 只读访问</div>
@@ -96,34 +102,49 @@
     <section class="project-panel">
       <div class="section-title">
         <div>
-          <div class="section-kicker"><Clock3 :size="16" /> 最近项目</div>
-          <h2>工作流列表</h2>
+          <div class="section-kicker"><Clock3 :size="14" /> 研究档案</div>
+          <h2>继续未完的探索</h2>
         </div>
-        <span class="quality-pill">Studio workflow</span>
+        <span class="quality-pill">{{ projects.length }} 个项目</span>
       </div>
-      <div v-if="projects.length" class="project-list">
-        <RouterLink v-for="project in projects" :key="project.project_id" :to="`/projects/${project.project_id}`" class="project-card">
+      <label v-if="projects.length" class="project-search">筛选研究档案<input v-model="projectQuery" type="search" placeholder="按标题、问题或地区查找" data-testid="project-filter" /></label>
+      <div v-if="filteredProjects.length" class="project-list">
+        <RouterLink v-for="(project, index) in filteredProjects" :key="project.project_id" :to="`/projects/${project.project_id}`" class="project-card">
+          <span class="project-index">{{ String(index + 1).padStart(2, '0') }}</span>
+          <div class="project-copy">
           <span>{{ project.mode === 'war_room' ? 'War Room' : statusText(project.status) }}</span>
           <strong>{{ project.title }}</strong>
           <p>{{ project.question }}</p>
           <small>{{ project.region }} · {{ project.event_window_days }} 天 · {{ project.updated_at }}</small>
+          </div>
+          <ArrowUpRight class="project-arrow" :size="17" aria-hidden="true" />
         </RouterLink>
       </div>
-      <div v-else class="empty">还没有研究项目。先创建一个任务。</div>
+      <div v-else-if="projectsLoading" class="empty" role="status">正在读取研究档案…</div>
+      <div v-else-if="projectsError" class="empty" role="alert">研究档案读取失败。<button type="button" class="secondary" @click="loadProjects">重新读取</button></div>
+      <div v-else class="empty" role="status">{{ projects.length ? '没有匹配项目，试试其他关键词。' : '还没有研究项目。先创建一个任务。' }}</div>
     </section>
+    </div>
   </main>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Clock3, FileSearch, PlusCircle, Radar, Rocket, ShieldAlert } from 'lucide-vue-next'
+import { ArrowUpRight, Clock3, FileSearch, Globe2, PlusCircle, Radar, Rocket, ShieldAlert } from 'lucide-vue-next'
 import { createProject, getRiskOverview, getWarRoomPresets, listProjects } from '../api'
 import { useAuthSession } from '../composables/useAuthSession'
 
 const router = useRouter()
 const auth = useAuthSession()
 const projects = ref([])
+const projectQuery = ref('')
+const projectsLoading = ref(true)
+const projectsError = ref(false)
+const filteredProjects = computed(() => {
+  const query = projectQuery.value.trim().toLocaleLowerCase()
+  return projects.value.filter(project => [project.title, project.question, project.region].some(value => String(value || '').toLocaleLowerCase().includes(query)))
+})
 const risk = ref(null)
 const presets = ref(null)
 const creating = ref(false)
@@ -188,6 +209,7 @@ function applyScenarioPreset() {
 }
 
 async function submit() {
+  if (creating.value || !form.title.trim() || !form.question.trim()) return
   creating.value = true
   error.value = ''
   try {
@@ -206,12 +228,19 @@ async function submit() {
   }
 }
 
-onMounted(async () => {
+async function loadProjects() {
+  projectsLoading.value = true
+  projectsError.value = false
   try {
     projects.value = await listProjects()
-  } catch (err) {
-    error.value = err?.response?.data?.detail || err.message
+  } catch {
+    projectsError.value = true
+  } finally {
+    projectsLoading.value = false
   }
+}
+onMounted(async () => {
+  loadProjects()
   try {
     risk.value = await getRiskOverview()
   } catch {

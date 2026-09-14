@@ -5,11 +5,6 @@ function shortRunId(runId) {
   return text ? text.replace(/^run_/, '#').slice(0, 13) : '--'
 }
 
-function average(items, accessor) {
-  const values = (items || []).map(accessor).map(Number).filter(Number.isFinite)
-  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0
-}
-
 function maxValue(items, accessor) {
   const values = (items || []).map(accessor).map(Number).filter(Number.isFinite)
   return values.length ? Math.max(...values) : 0
@@ -21,10 +16,10 @@ function scenarioTitle(detail, warRoom) {
 
 function buildStages(hasRun, replayReady) {
   return [
-    { key: 'compile', index: '01', title: '场景编译', desc: '解析剧本与约束', status: 'done' },
-    { key: 'prepare', index: '02', title: '环境准备', desc: '加载数据与初始化', status: hasRun ? 'done' : 'current' },
-    { key: 'deterministic', index: '03', title: '确定性推演', desc: '规则引擎生成权威数值', status: hasRun ? 'current' : 'pending' },
-    { key: 'consistency', index: '04', title: '一致性审计', desc: '只读规则校验', status: hasRun ? 'done' : 'pending' },
+    { key: 'compile', index: '01', title: '场景编译', desc: '解析剧本与约束', status: hasRun ? 'done' : 'pending' },
+    { key: 'prepare', index: '02', title: '环境准备', desc: '加载数据与初始化', status: hasRun ? 'done' : 'pending' },
+    { key: 'deterministic', index: '03', title: '确定性推演', desc: '规则引擎生成权威数值', status: hasRun ? 'done' : 'pending' },
+    { key: 'consistency', index: '04', title: '一致性审计', desc: '等待独立审计记录', status: 'pending' },
     { key: 'report', index: '05', title: '报告生成', desc: '汇总洞察与图表', status: hasRun ? 'done' : 'pending' },
     { key: 'archive', index: '06', title: '复盘归档', desc: '固化结果与溯源', status: replayReady ? 'done' : 'pending' },
   ]
@@ -32,13 +27,16 @@ function buildStages(hasRun, replayReady) {
 
 function buildEvents(detail, workspaceState, warRoom, runDiff, replayPack) {
   const runId = detail?.latest_run?.run_id || workspaceState?.run_id
+  if (!runId) return []
+  const recordedAt = detail?.latest_run?.completed_at || detail?.latest_run?.started_at
+  const time = recordedAt ? String(recordedAt).replace('T', ' ').slice(11, 19) : '--'
   const scenario = warRoom?.scenario || detail?.project?.scenario_config || {}
   const chains = warRoom?.supply_chains || []
   const heatmap = warRoom?.risk_heatmap || []
   return [
     {
       id: 'worker-claimed',
-      time: '09:35:14',
+      time,
       type: 'WORKER',
       title: '本地投影任务已装载',
       detail: `运行 ${shortRunId(runId)} · 阶段：混合推演 · 非真实后台 worker`,
@@ -46,7 +44,7 @@ function buildEvents(detail, workspaceState, warRoom, runDiff, replayPack) {
     },
     {
       id: 'engine-envelope',
-      time: '09:35:12',
+      time,
       type: 'ENGINE',
       title: '确定性信封已生成',
       detail: `${scenario.name || scenario.scenario_key || '场景'} · 供应链 ${chains.length} 条 · 风险节点 ${heatmap.length} 个`,
@@ -54,7 +52,7 @@ function buildEvents(detail, workspaceState, warRoom, runDiff, replayPack) {
     },
     {
       id: 'agent-proposals',
-      time: '09:35:09',
+      time,
       type: 'AGENT',
       title: '暂无真实 Agent 提案',
       detail: '历史结果中的 agent_decisions 是确定性规则投影，不计为多 Agent 动作',
@@ -62,7 +60,7 @@ function buildEvents(detail, workspaceState, warRoom, runDiff, replayPack) {
     },
     {
       id: 'consistency-check',
-      time: '09:35:07',
+      time,
       type: 'CONSISTENCY',
       title: '一致性审计状态不可用',
       detail: '历史运行没有 consistency_audit artifact，不推测通过率或拒绝数量',
@@ -70,7 +68,7 @@ function buildEvents(detail, workspaceState, warRoom, runDiff, replayPack) {
     },
     {
       id: 'snapshot',
-      time: '09:35:04',
+      time,
       type: 'SNAPSHOT',
       title: replayPack ? '复盘包已归档' : '状态快照已持久化',
       detail: runDiff ? 'Run Diff 可用 · Replay Pack 可导出' : '可从当前确定性结果生成 Replay Pack',
@@ -80,15 +78,15 @@ function buildEvents(detail, workspaceState, warRoom, runDiff, replayPack) {
 }
 
 function buildKpis(detail, workspaceState, warRoom, runDiff, replayPack) {
-  const risks = warRoom?.risk_heatmap || []
   const chains = warRoom?.supply_chains || []
-  const globalRisk = maxValue(risks, item => item.risk) || average(risks, item => item.risk) || 0
+  const recordedRisk = warRoom?.timeline?.at(-1)?.global_risk
+  const globalRisk = typeof recordedRisk === 'number' && Number.isFinite(recordedRisk) ? recordedRisk : null
   const chainPressure = maxValue(chains, item => item.pressure_score ?? item.pressure ?? item.disruption) || 0
   const replayReady = workspaceState?.replay_ready || !!detail?.latest_run || !!replayPack
   const diff = runDiff?.changed_metrics?.war_room || {}
   return [
-    { key: 'global_risk', label: '全球综合风险', value: globalRisk ? globalRisk.toFixed(1) : '--', unit: '/100', detail: '确定性因果引擎输出', delta: diff.global_risk_delta, tone: globalRisk >= 70 ? 'risk' : 'warning' },
-    { key: 'chain_pressure', label: '供应链压力指数', value: chainPressure ? chainPressure.toFixed(1) : '--', unit: '/100', detail: '能源/粮食/芯片/航运/结算', delta: diff.top_chain_pressure_delta?.delta, tone: chainPressure >= 70 ? 'alert' : 'warning' },
+    { key: 'global_risk', label: '全球综合风险', value: globalRisk === null ? '--' : globalRisk.toFixed(1), unit: '/100', detail: '已保存时间线的终态值', delta: diff.global_risk_delta, tone: globalRisk >= 70 ? 'risk' : 'neutral' },
+    { key: 'chain_pressure', label: '最高供应链压力', value: chains.length ? chainPressure.toFixed(1) : '--', unit: '/100', detail: '五类链路中的最高已保存压力', delta: diff.top_chain_pressure_delta?.delta, tone: chainPressure >= 70 ? 'alert' : 'warning' },
     { key: 'agent_proposals', label: 'Agent 提案总数', value: '0', unit: '', detail: '暂无真实 Agent 动作', delta: null, tone: 'neutral' },
     { key: 'rejected_actions', label: '被拒绝动作数', value: '0', unit: '', detail: '尚未执行 Agent 动作审计', delta: null, tone: 'neutral' },
     { key: 'consistency', label: '一致性审计状态', value: '待评估', unit: '', detail: '历史运行没有审计 artifact', delta: null, tone: 'neutral' },
@@ -103,7 +101,7 @@ export function buildLifecycleProjection(detail, workspaceState, runDiff, replay
   const replayReady = !!(runControl.replay_ready || workspaceState?.replay_ready || replayPack || hasRun)
   const runId = detail?.latest_run?.run_id || workspaceState?.run_id
   const scenario = warRoom?.scenario || detail?.project?.scenario_config || {}
-  const checkpointId = runId ? `SNAP-${String(runId).slice(-8)}` : 'SNAP-local'
+  const checkpointId = runId ? `SNAP-${String(runId).slice(-8)}` : '--'
   return {
     stages: buildStages(hasRun, replayReady),
     events: buildEvents(detail, workspaceState, warRoom, runDiff, replayPack),
@@ -114,12 +112,12 @@ export function buildLifecycleProjection(detail, workspaceState, runDiff, replay
       runId,
       runStatus: hasRun ? 'running' : 'ready',
       statusZh: hasRun ? 'running' : 'ready',
-      startedAt: detail?.latest_run?.created_at || detail?.project?.created_at || '--',
-      elapsed: hasRun ? '00:18:42' : '00:00:00',
-      eta: hasRun ? '00:42:18' : '--',
+      startedAt: detail?.latest_run?.started_at || '--',
+      elapsed: '--',
+      eta: '--',
       cancellable: false,
       checkpointStatus: hasRun ? 'checkpointed' : 'pending',
-      checkpointAt: detail?.latest_run?.created_at || '--',
+      checkpointAt: detail?.latest_run?.completed_at || '--',
       checkpointId,
       replayReady,
       compareReady: !!runControl.compare_ready || (detail?.runs || []).length > 1,

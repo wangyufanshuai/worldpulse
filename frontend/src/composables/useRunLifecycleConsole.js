@@ -139,15 +139,17 @@ export function useRunLifecycleConsole({ runLifecycle, lifecycleProjection, runV
   }))
 
   async function control(action, message) {
-    await runLifecycle[action]()
-    showToast?.(message)
+    try {
+      const run = await runLifecycle[action]()
+      if (run) showToast?.(message)
+    } catch { /* The lifecycle controller exposes a visible, recoverable error. */ }
   }
 
   watch(() => activeLifecycleRun.value?.status, async (status, previous) => {
     const job = activeLifecycleRun.value
     if (status === 'completed' && previous !== 'completed' && job?.result_run_id) {
-      await onCompleted?.(job.result_run_id)
-      showToast?.('生命周期任务已完成，workspace 已刷新')
+      const loaded = await onCompleted?.(job.result_run_id)
+      if (loaded !== false) showToast?.('生命周期任务已完成，workspace 已刷新')
     }
   })
 

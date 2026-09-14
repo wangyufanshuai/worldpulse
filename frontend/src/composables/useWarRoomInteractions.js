@@ -129,7 +129,9 @@ export function useWarRoomInteractions(ctx) {
   }
   const openReplayShortcut = async () => {
     if (!ctx.lifecycleControl.value.replayReady && !ctx.runControl.value.replay_ready) return ctx.showToast('请先运行一次 War Room 沙盘')
-    ctx.navigateSection('replay'); await ctx.exportReplayPack(); ctx.showToast('复盘包已生成')
+    ctx.navigateSection('replay')
+    const pack = await ctx.exportReplayPack()
+    if (pack) ctx.showToast('复盘包已生成')
   }
   const toggleDeltaOverlay = () => { ctx.showDeltaOverlay.value = !ctx.showDeltaOverlay.value; ctx.showToast(ctx.showDeltaOverlay.value ? '已开启反事实变化图层' : '已关闭反事实变化图层') }
   const toggleEventFilter = key => {

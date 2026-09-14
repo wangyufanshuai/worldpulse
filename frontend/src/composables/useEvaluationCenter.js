@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref } from 'vue'
 import {
   controlEvaluation,
   createHistoricalEvaluation,
@@ -29,6 +29,8 @@ export function useEvaluationCenter() {
   let stream = null
   let polling = null
   let subscribedBatchId = ''
+  let disposed = false
+  let inspectionVersion = 0
 
   const latest = computed(() => batches.value.find(item => item.batch_id === selectedBatchId.value) || batches.value[0] || null)
   const tabs = computed(() => ({
@@ -79,11 +81,14 @@ export function useEvaluationCenter() {
   }
 
   const inspect = async batchId => {
+    if (disposed) return
+    const version = ++inspectionVersion
     selectedBatchId.value = batchId
     const selected = batches.value.find(item => item.batch_id === batchId)
     const requests = [getEvaluationMembers(batchId), getEvaluationReport(batchId), getEvaluationVerification(batchId)]
     if (selected?.evaluation_track === 'historical_blind') requests.push(getHistoricalEvaluationReport(batchId))
     const values = await Promise.all(requests)
+    if (disposed || version !== inspectionVersion) return
     members.value = values[0]
     report.value = values[1]
     verification.value = values[2]
@@ -99,7 +104,7 @@ export function useEvaluationCenter() {
   }
 
   const refreshSelected = async () => {
-    if (!selectedBatchId.value) return
+    if (disposed || !selectedBatchId.value) return
     try {
       await inspect(selectedBatchId.value)
     } catch (e) {
@@ -108,15 +113,17 @@ export function useEvaluationCenter() {
   }
 
   const subscribe = batchId => {
-    if (typeof window === 'undefined' || !batchId) return
+    if (disposed || typeof window === 'undefined' || !batchId) return
     if (shouldReuseEvaluationSubscription(subscribedBatchId, Boolean(stream), Boolean(polling), batchId)) return
     closeSubscription()
     subscribedBatchId = batchId
     const query = activeOrganizationId.value ? `?organization_id=${encodeURIComponent(activeOrganizationId.value)}` : ''
-    stream = new EventSource(`/api/v10/evaluations/${batchId}/events/stream${query}`)
+    const source = new EventSource(`/api/v10/evaluations/${batchId}/events/stream${query}`)
+    stream = source
     stream.addEventListener('evaluation', refreshSelected)
     stream.onerror = () => {
-      stream?.close()
+      if (disposed || stream !== source) return
+      source.close()
       stream = null
       if (!polling) polling = window.setInterval(refreshSelected, 2500)
     }
@@ -130,7 +137,9 @@ export function useEvaluationCenter() {
     subscribedBatchId = ''
   }
 
-  onBeforeUnmount(() => {
+  if (getCurrentScope()) onScopeDispose(() => {
+    disposed = true
+    inspectionVersion += 1
     closeSubscription()
   })
 

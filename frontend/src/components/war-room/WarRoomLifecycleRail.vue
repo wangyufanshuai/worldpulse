@@ -1,6 +1,6 @@
 <template>
   <section class="war-room-lifecycle-rail" data-testid="war-room-lifecycle-rail">
-    <article v-for="stage in stages" :key="stage.key" :class="['lifecycle-stage', stage.status]">
+    <article v-for="stage in stages" :key="stage.key" :class="['lifecycle-stage', stage.status]" :aria-current="stage.status === 'current' ? 'step' : undefined">
       <span class="stage-index">{{ stage.index }}</span>
       <div>
         <strong>{{ stage.title }}</strong>

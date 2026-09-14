@@ -16,6 +16,7 @@
     />
 
     <WarRoomLifecycleMap
+      :has-result="Boolean(control.resultRunId)"
       :active-agents="activeAgents"
       :active-replay-day="activeReplayDay"
       :causal-edges="causalEdges"
@@ -35,13 +36,14 @@
       @show-causal="$emit('show-causal')"
     />
 
+    <WarRoomLifecycleKpis :kpis="kpis" />
+
     <WarRoomEventStream :events="lifecycleEvents" :mode="lifecycleEventMode" />
 
     <WarRoomConsistencyAudit :report="consistencyAudit" />
 
     <WarRoomHybridSummary :trace="hybridTrace" :view-mode="hybridViewMode" @set-view="$emit('set-hybrid-view', $event)" />
 
-    <WarRoomLifecycleKpis :kpis="kpis" />
   </div>
 </template>
 

@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref } from 'vue'
 import {
   createMonitoringSource, createMonitoringWatchlist, getContinuousIntelligenceSummary,
   getCurrentOrganization,
@@ -20,6 +20,7 @@ export function useContinuousIntelligence(projectIdRef) {
   const loading = ref(false)
   const error = ref('')
   const stream = ref(null)
+  let disposed = false
   const projectId = () => typeof projectIdRef === 'function' ? projectIdRef() : projectIdRef?.value || projectIdRef
   async function organizationId(value = null) {
     if (value) {
@@ -52,12 +53,12 @@ export function useContinuousIntelligence(projectIdRef) {
   async function setAlertStatus(id, action, orgId) { orgId = await organizationId(orgId); const result = await updateIntelligenceAlert(orgId, projectId(), id, action); await load(orgId); return result }
 
   function subscribeNotifications() {
-    if (stream.value) return
+    if (stream.value || disposed) return
     let cursor = Math.max(0, ...notifications.value.map(item => item.seq || 0))
     try {
       const source = new EventSource(notificationEventStreamUrl(cursor))
-      source.onmessage = event => { try { const item = JSON.parse(event.data); cursor = Math.max(cursor, item.seq || 0); notifications.value = [...notifications.value.filter(existing => existing.notification_id !== item.notification_id), item] } catch {} }
-      source.onerror = () => { source.close(); stream.value = null }
+      source.onmessage = event => { if (disposed) return; try { const item = JSON.parse(event.data); cursor = Math.max(cursor, item.seq || 0); notifications.value = [...notifications.value.filter(existing => existing.notification_id !== item.notification_id), item] } catch {} }
+      source.onerror = () => { source.close(); if (stream.value === source) stream.value = null }
       stream.value = source
     } catch { stream.value = null }
   }
@@ -67,6 +68,6 @@ export function useContinuousIntelligence(projectIdRef) {
   async function readNotification(id) { await markNotificationRead(id); notifications.value = notifications.value.map(item => item.notification_id === id ? { ...item, read_at: new Date().toISOString() } : item) }
   async function readAllNotifications() { await markAllNotificationsRead(); notifications.value = notifications.value.map(item => ({ ...item, read_at: item.read_at || new Date().toISOString() })) }
   const unreadCount = computed(() => unreadNotificationCount(notifications.value))
-  onBeforeUnmount(() => { stream.value?.close(); stream.value = null })
+  if (getCurrentScope()) onScopeDispose(() => { disposed = true; stream.value?.close(); stream.value = null })
   return { organization, summary, sources, watchlists, alerts, polls, notifications, unreadCount, loading, error, load, createSource, poll, setSourceStatus, createWatchlist, setWatchlistStatus, setAlertStatus, loadNotifications, subscribeNotifications, readNotification, readAllNotifications }
 }

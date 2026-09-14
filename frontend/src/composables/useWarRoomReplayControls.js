@@ -1,4 +1,4 @@
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue'
 
 export function useWarRoomReplayControls({ timelineEvents, selectedMapEntity, showToast }) {
   const replayPlaying = ref(false)
@@ -12,15 +12,15 @@ export function useWarRoomReplayControls({ timelineEvents, selectedMapEntity, sh
   const activeEventKeys = computed(() => activeTimelineEvent.value?.eventKeys || [])
 
   function selectReplayDay(day) {
+    if (!timelineEvents.value.length) return
     const target = timelineEvents.value.findIndex(event => Number(event.day) >= Number(day))
     activeReplayIndex.value = target >= 0 ? target : Math.max(0, timelineEvents.value.length - 1)
     replayPlaying.value = false
-    showToast?.(`已切换到 D+${day} 阶段`)
+    showToast?.(`已切换到 D+${activeReplayDay.value} 阶段`)
   }
-  function toggleReplay() { replayPlaying.value = !replayPlaying.value }
+  function toggleReplay() { if (timelineEvents.value.length > 1) replayPlaying.value = !replayPlaying.value }
   function cycleReplaySpeed() {
     replaySpeed.value = replaySpeed.value === 1 ? 2 : replaySpeed.value === 2 ? 4 : 1
-    if (replayPlaying.value) restartReplayTimer()
   }
   function advanceReplay() {
     if (!timelineEvents.value.length) return
@@ -35,11 +35,11 @@ export function useWarRoomReplayControls({ timelineEvents, selectedMapEntity, sh
   }
   function restartReplayTimer() {
     stopReplayTimer()
-    if (!replayPlaying.value) return
+    if (!replayPlaying.value || typeof window === 'undefined') return
     replayTimer = window.setInterval(advanceReplay, Math.max(650, 1800 / replaySpeed.value))
   }
 
-  watch(replayPlaying, restartReplayTimer)
+  watch(replayPlaying, restartReplayTimer, { flush: 'sync' })
   watch(replaySpeed, () => {
     if (replayPlaying.value) restartReplayTimer()
   })
@@ -51,7 +51,13 @@ export function useWarRoomReplayControls({ timelineEvents, selectedMapEntity, sh
     }
     if (activeReplayIndex.value >= length) activeReplayIndex.value = length - 1
   })
-  onUnmounted(stopReplayTimer)
+  // A new run with the same number of ticks is still a different timeline.
+  watch(timelineEvents, () => {
+    replayPlaying.value = false
+    activeReplayIndex.value = 0
+    selectedMapEntity.value = null
+  }, { flush: 'sync' })
+  if (getCurrentScope()) onScopeDispose(stopReplayTimer)
 
   return {
     replayPlaying,

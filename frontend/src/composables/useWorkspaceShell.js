@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Activity, BookOpen, Cable, Database, FileSearch, MapPinned, PackageCheck,
@@ -35,6 +35,16 @@ export function useWorkspaceShell({ projectId, section }) {
   const commandSearchOpen = ref(false)
   const notificationDrawerOpen = ref(false)
   const commandQuery = ref('')
+  function onCommandShortcut(event) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if (!document.querySelector('[data-testid="war-room-command-search-trigger"]')) return
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return
+      event.preventDefault()
+      commandSearchOpen.value = true
+    }
+  }
+  onMounted(() => window.addEventListener('keydown', onCommandShortcut))
+  onUnmounted(() => window.removeEventListener('keydown', onCommandShortcut))
   let toastTimer = null
   const activeSection = computed(() => {
     const raw = String(route.params.section || section() || 'overview')

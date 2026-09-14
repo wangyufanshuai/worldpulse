@@ -1,5 +1,11 @@
 <template>
-  <main v-if="detail" :class="['workspace', { 'war-room-page': isWarRoom }]">
+  <main v-if="detail" :class="['workspace', 'editorial-workspace', { 'war-room-page': isWarRoom }]" :aria-busy="workspaceLoading">
+    <div v-if="workspaceLoading" class="workspace-notice" role="status">正在更新所选运行，当前内容仍属于 {{ detail.latest_run?.run_id || '未运行项目' }}。</div>
+    <div v-if="loadError || supplementaryError" class="workspace-notice warning" role="alert" data-testid="workspace-load-warning">
+      <span>{{ loadError || supplementaryError }}<small v-if="loadError">尚未切换到请求的运行，当前仍显示上次成功加载的内容。</small></span>
+      <button type="button" :disabled="workspaceLoading" @click="retryLoad">重新加载</button>
+    </div>
+    <div v-if="actionError || runLifecycle.error.value" class="workspace-notice warning" role="alert" data-testid="workspace-action-error">{{ actionError || runLifecycle.error.value }}</div>
     <template v-if="isWarRoom">
       <section class="war-room-command-shell">
         <WarRoomTopNav
@@ -12,7 +18,18 @@
           @show-upcoming="showUpcoming"
         />
 
+        <header class="observatory-heading">
+          <div>
+            <p class="observatory-eyebrow">SCENARIO OBSERVATORY <span>情景观测台</span></p>
+            <h1>{{ detail.project.title }}</h1>
+            <p class="observatory-question">{{ detail.project.question }}</p>
+          </div>
+          <div class="observatory-boundary"><span class="observatory-boundary-dot"></span>确定性推演 · 可追溯复盘<small>策略沙盘，不是现实预测</small></div>
+        </header>
+
         <WarRoomLifecycleRail :stages="lifecycleStages" />
+
+        <section v-if="activeSection === 'overview'" class="overview-governance-band" aria-label="证据与治理状态">
 
         <section v-if="activeSection === 'overview' && negotiation.detail.value" class="overview-trust-strip" data-testid="overview-negotiation-summary">
           <article><span>协商 Tick</span><strong>{{ negotiation.summary.value.currentTick }}/6</strong></article>
@@ -40,6 +57,8 @@
           <article><span>开放告警</span><strong>{{ continuousIntelligence.summary.value?.open_alerts ?? 0 }}</strong></article>
           <article><span>高等级告警</span><strong>{{ continuousIntelligence.summary.value?.high_alerts ?? 0 }}</strong></article>
           <article><span>未读通知</span><strong>{{ continuousIntelligence.unreadCount.value }}</strong></article>
+        </section>
+
         </section>
 
         <WarRoomOverviewConsole
@@ -108,7 +127,7 @@
             :policy-actions="policyActions"
             :preset-scenarios="presetScenarios"
             :run-versions="runVersions"
-            :running="running"
+            :running="lifecycleControlForRole.busy"
             :scenario-draft="scenarioDraft"
             :scenario-label="scenarioLabel"
             :selected-run-id="selectedRunId"
@@ -355,12 +374,14 @@
             <h2>运行对比</h2>
             <p class="sandbox-note">策略沙盘对比，不是现实战争预测。</p>
           </div>
-          <span class="quality-pill">{{ runDiffLoading ? '加载对比中' : warRoomDiff ? '对比已生成' : '请选择两次运行' }}</span>
+          <span class="quality-pill" role="status">{{ runDiffLoading ? '加载对比中' : warRoomDiff ? '对比已生成' : '请选择两次运行' }}</span>
         </div>
         <div class="compare-controls">
           <label>基准运行<select v-model="compareBaseRunId" @change="loadRunDiff"><option v-for="run in runVersions" :key="`base-${run.run_id}`" :value="run.run_id">{{ versionLabel(run) }}</option></select></label>
           <label>目标运行<select v-model="compareTargetRunId" @change="loadRunDiff"><option v-for="run in runVersions" :key="`target-${run.run_id}`" :value="run.run_id">{{ versionLabel(run) }}</option></select></label>
         </div>
+        <div v-if="runDiffError" class="workspace-notice warning" role="alert"><span>{{ runDiffError }}</span><button type="button" @click="loadRunDiff">重试对比</button></div>
+        <p v-else-if="compareBaseRunId === compareTargetRunId" class="sandbox-note" role="status">请选择两次不同的运行进行对比。</p>
         <div v-if="warRoomDiff" class="diff-metrics">
           <article><span>总体风险</span><strong :class="deltaClass(warRoomDiff.global_risk_delta)">{{ signed(warRoomDiff.global_risk_delta) }}</strong></article>
           <article><span>国家风险变化</span><strong :class="deltaClass(warRoomDiff.top_country_risk_delta?.delta)">{{ signed(warRoomDiff.top_country_risk_delta?.delta) }}</strong><small>{{ warRoomDiff.top_country_risk_delta?.country_code }}</small></article>
@@ -376,10 +397,11 @@
             <h2>导出 War Room 复盘包</h2>
             <p class="sandbox-note">确定性 Markdown 与 JSON 审计清单。</p>
           </div>
-          <button class="secondary" type="button" :disabled="replayPackLoading" @click="exportReplayPack">
+          <button class="secondary" type="button" data-testid="replay-pack-export" :disabled="replayPackLoading || runDiffLoading || workspaceLoading" @click="exportReplayPack">
             <PackageCheck :size="16" /> {{ replayPackLoading ? '导出中...' : '导出复盘包' }}
           </button>
         </div>
+        <div v-if="replayPackError" class="workspace-notice warning" role="alert" data-testid="replay-pack-error">{{ replayPackError }}</div>
         <div v-if="replayPack" class="replay-summary-grid">
           <article><span>运行 ID</span><strong>{{ replayPack.run_id }}</strong></article>
           <article><span>政策动作</span><strong>{{ replayPack.policy_actions?.map(policyActionLabel).join(', ') || '无' }}</strong></article>
@@ -388,7 +410,7 @@
           <article><span>峰值风险变化</span><strong :class="deltaClass(replayPack.summary?.timeline_peak_delta)">{{ signed(replayPack.summary?.timeline_peak_delta) }}</strong></article>
         </div>
         <div v-if="replayPack" class="replay-actions">
-          <button class="secondary" type="button" @click="replayPreviewOpen = true"><PanelRightOpen :size="16" /> 打开预览</button>
+          <button class="secondary" type="button" data-testid="replay-pack-open-preview" @click="openReplayPreview"><PanelRightOpen :size="16" /> 打开预览</button>
           <a class="download" :href="replayPackUrl" :download="replayPackFilename"><Download :size="16" /> 下载 Markdown</a>
           <a class="download" :href="replayPackJsonUrl" :download="replayPackJsonFilename"><Download :size="16" /> 下载 JSON 清单</a>
         </div>
@@ -415,7 +437,7 @@
       <template #graph><div ref="graphEl" class="graph-canvas"></div></template>
     </GuidedResearchHost>
 
-    <aside v-if="isWarRoom && replayPreviewOpen && replayPack" class="replay-preview-drawer">
+    <WorkspaceDialog v-if="isWarRoom && replayPreviewOpen && replayPack" label="复盘包预览" :return-focus="replayPreviewReturnFocus" class="replay-preview-drawer" @close="replayPreviewOpen = false">
       <button class="drawer-close" type="button" @click="replayPreviewOpen = false"><X :size="16" /> 关闭</button>
       <div class="section-kicker"><PackageCheck :size="16" /> 复盘包预览</div>
       <h2>{{ replayPack.title }}</h2>
@@ -430,7 +452,7 @@
       <div class="audit-list"><article v-for="item in replayPack.audit_trail" :key="item.step"><span>{{ item.step }} · {{ item.source }}</span><p>{{ item.detail }}</p></article></div>
       <h3>Markdown 预览</h3>
       <pre class="markdown-preview">{{ markdownPreview }}</pre>
-    </aside>
+    </WorkspaceDialog>
 
     <section v-if="isWarRoom" class="workflow-rail">
       <article v-for="step in warRoomSteps" :key="step.key" :class="{ done: step.done }">
@@ -483,7 +505,7 @@
         <div class="section-title"><div><div class="section-kicker"><MessagesSquare :size="16" /> 继续追问</div><h2>追问证据与边界</h2></div></div>
         <div class="quick-prompts"><button v-for="prompt in prompts" :key="prompt" @click="message = prompt">{{ prompt }}</button></div>
         <div class="chat-log"><div v-for="msg in detail.chat_messages" :key="msg.message_id" :class="['chat-msg', msg.role]"><span>{{ msg.role === 'user' ? '你' : 'WorldPulse' }}</span><p>{{ msg.content }}</p></div></div>
-        <div class="chat-input"><textarea v-model="message" rows="3" placeholder="追问证据、反例、情景或结论边界"></textarea><button :disabled="chatting || !message" @click="send"><Send :size="16" /> {{ chatting ? '分析中...' : '发送' }}</button></div>
+        <div class="chat-input"><textarea v-model="message" rows="3" aria-label="追问内容" placeholder="追问证据、反例、情景或结论边界"></textarea><button :disabled="chatting || !message.trim()" @click="send"><Send :size="16" /> {{ chatting ? '分析中...' : '发送' }}</button></div>
       </aside>
     </section>
 
@@ -494,7 +516,15 @@
       <p>{{ evidenceDrawer.summary }}</p>
     </aside>
   </main>
-  <main v-else class="loading-page">加载研究工作台...</main>
+  <main v-else class="workspace-recovery editorial-app" :aria-busy="workspaceLoading" data-testid="workspace-recovery">
+    <p class="observatory-eyebrow">WORLDPULSE / WORKSPACE</p>
+    <template v-if="loadError">
+      <h1>暂时无法打开研究现场。</h1>
+      <p role="alert">{{ loadError }}</p>
+      <div class="recovery-actions"><button type="button" :disabled="workspaceLoading" @click="retryLoad">重新加载工作台</button><RouterLink to="/">返回项目列表 →</RouterLink></div>
+    </template>
+    <template v-else><h1>正在连接研究现场。</h1><p role="status">正在读取项目与已保存的运行，不会自动发起推演。</p><div class="workspace-loading-rule" aria-hidden="true"></div></template>
+  </main>
 </template>
 
 <script setup>
@@ -552,6 +582,7 @@ import WarRoomEvaluationModule from '../../components/war-room/WarRoomEvaluation
 import WarRoomScenarioCompiler from '../../components/war-room/WarRoomScenarioCompiler.vue'
 import WarRoomTopNav from '../../components/war-room/WarRoomTopNav.vue'
 import WarRoomWorkspaceOverlays from '../../components/war-room/WarRoomWorkspaceOverlays.vue'
+import WorkspaceDialog from '../../components/war-room/WorkspaceDialog.vue'
 import { useRunLifecycle } from '../../composables/useRunLifecycle'
 import { useRunLifecycleConsole } from '../../composables/useRunLifecycleConsole'
 import { useWarRoomArtifacts } from '../../composables/useWarRoomArtifacts'
@@ -790,7 +821,11 @@ const {
   cancelLifecycleRun,
   retryLifecycleRun,
 } = useRunLifecycleConsole({ runLifecycle, lifecycleProjection, runVersions, running, showToast, onCompleted: (...args) => reloadWorkspace(...args) })
-const lifecycleControlForRole = computed(() => auth.permissions.value.canRun ? lifecycleControl.value : {
+const lifecycleControlForRole = computed(() => auth.permissions.value.canRun ? {
+  ...lifecycleControl.value,
+  busy: lifecycleControl.value.busy || workspaceLoading.value || runLifecycle.loading.value,
+  ...((workspaceLoading.value || runLifecycle.loading.value) ? { canPause: false, canCancel: false, canResume: false, canRetry: false } : {}),
+} : {
   ...lifecycleControl.value,
   busy: true,
   canPause: false,
@@ -870,11 +905,14 @@ const dataJsonPreview = computed(() => JSON.stringify({
 const {
   runDiff,
   runDiffLoading,
+  runDiffError,
   compareBaseRunId,
   compareTargetRunId,
   replayPack,
   replayPackLoading,
+  replayPackError,
   replayPreviewOpen,
+  replayPreviewReturnFocus,
   warRoomDiff,
   markdownUrl,
   replayPackUrl,
@@ -888,6 +926,7 @@ const {
   copyRunId,
   downloadUiState,
   resetReplayArtifacts,
+  openReplayPreview,
 } = useWarRoomArtifacts({ detail, isWarRoom, runVersions, selectedRunId, warRoomData, dataJsonPreview, showToast })
 const guidedExperiment = useGuidedExperimentMatrix(
   () => props.projectId,
@@ -1247,7 +1286,7 @@ const { renderGraph, renderSectionGraph, stopGraphs } = useWarRoomGraphRenderer(
   graphEntityType,
   focusGraphEdge,
 })
-const { load, loadWorkspaceState, loadPresets, run, send } = useWorkspaceRunController({
+const { load, retryLoad, loadWorkspaceState, loadPresets, run, send, workspaceLoading, loadError, supplementaryError, actionError } = useWorkspaceRunController({
   projectId: () => props.projectId,
   detail, selectedRunId, workspaceState, isWarRoom, warRoomData, presets,
   scenarioDraft, syncScenarioDraft, prepareCompareDefaults, loadRunDiff,

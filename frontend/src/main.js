@@ -4,6 +4,7 @@ import App from './App.vue'
 import ProjectHomeView from './views/ProjectHomeView.vue'
 import ResearchWorkspaceView from './views/ResearchWorkspaceView.vue'
 import './styles.css'
+import './editorial.css'
 
 const router = createRouter({
   history: createWebHistory('/studio/'),

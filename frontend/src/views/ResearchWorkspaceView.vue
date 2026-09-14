@@ -1,5 +1,5 @@
 <template>
-  <ResearchWorkspacePage :project-id="projectId" :section="section" />
+  <ResearchWorkspacePage :key="projectId" :project-id="projectId" :section="section" />
 </template>
 
 <script setup>

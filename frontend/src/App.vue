@@ -1,11 +1,11 @@
 <template>
-  <div v-if="auth.state.ready && auth.user.value" class="app-shell">
+  <div v-if="auth.state.ready && auth.user.value" class="app-shell editorial-app">
     <header class="studio-header">
       <RouterLink to="/" class="brand" aria-label="返回 WorldPulse Studio 首页">
         <span class="brand-mark"><Globe2 :size="18" /></span>
         <span>
-          <strong>WorldPulse Studio</strong>
-          <small>项目制全球局势研判系统</small>
+          <strong>WORLDPULSE</strong>
+          <small>RESEARCH OBSERVATORY</small>
         </span>
       </RouterLink>
       <nav class="top-nav">
@@ -24,12 +24,12 @@
     </header>
     <RouterView :key="organization.state.epoch" />
   </div>
-  <main v-else-if="auth.state.ready" class="login-shell" data-testid="login-screen">
+  <main v-else-if="auth.state.ready" class="login-shell editorial-app" data-testid="login-screen">
     <form class="login-card" @submit.prevent="submitLogin">
       <span class="brand-mark"><Globe2 :size="24" /></span>
-      <div class="section-kicker">WorldPulse V1.7 · 生产运维控制平面</div>
-      <h1>登录可信决策指挥台</h1>
-      <p>本地账户、服务端 Session、CSRF 与角色权限均由后端强制执行。</p>
+      <div class="section-kicker">WORLDPULSE / RESEARCH OBSERVATORY</div>
+      <h1>回到你的研究现场。</h1>
+      <p>以证据理解世界，以推演比较可能。使用本地账户登录。</p>
       <label>用户名<input v-model="credentials.username" autocomplete="username" data-testid="login-username" /></label>
       <label>密码<input v-model="credentials.password" type="password" autocomplete="current-password" data-testid="login-password" /></label>
       <button class="primary" type="submit" :disabled="auth.state.loading" data-testid="login-submit">{{ auth.state.loading ? '验证中…' : '登录' }}</button>
