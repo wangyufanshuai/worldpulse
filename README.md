@@ -42,7 +42,7 @@ WorldPulse 是一个基于 FastAPI 的全球多源风险监测与预测看板。
 ## 快速启动
 
 ```powershell
-cd E:\xuexi\worldpulse
+cd <path-to-worldpulse>
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8010
 ```
